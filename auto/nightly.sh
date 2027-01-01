@@ -11,7 +11,7 @@ f=${url##*/}; v=${f#kernel-}; v=${v%.src.rpm}; [ "$v" = "$done_" ] && { echo "$(
 [ "$(rpmsort <<<"$(printf 'kernel-%s\n' "$v" "$done_")" | tail -1)" = "kernel-$v" ] || { say "要確認: $v は $done_ より古い"; exit 1; }
 [ "${2:-}" = --check-only ] && { echo "新しい版: $v"; exit 0; }
 grep -qx "$v" FAILED 2>/dev/null && { echo "$v は失敗済み。直したら FAILED から消す"; exit 0; }
-[ "$(df --output=avail -BG . | tail -1 | tr -dc 0-9)" -ge 36 ] || { say "延期 $v: 空きが 36GB 未満"; exit 0; }
+[ "$(df --output=avail -BG . | tail -1 | tr -dc 0-9)" -ge 40 ] || { say "延期 $v: 空きが 40GB 未満"; exit 0; }
 n=1; while [ -e "$v-d$n" ]; do n=$((n+1)); done; T="$v-d$n"; mkdir -p dl omni; say "開始 $v"
 [ -s "dl/$f" ] || { timeout 1800 curl -sSfL --retry 3 -o "dl/$f.part" "$url" && mv "dl/$f.part" "dl/$f"; } || { say "延期 $v: 取得できない"; exit 1; }
 tar --zstd -xf "$R"/omni-configs-*.tar.zst -C omni

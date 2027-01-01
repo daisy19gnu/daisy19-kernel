@@ -1,0 +1,33 @@
+From 741796cd1cbe3838ce095f507d0491908046800d Mon Sep 17 00:00:00 2001
+From: Yixun Lan <dlan@kernel.org>
+Date: Wed, 2 Dec 2026 09:24:57 +0000
+Subject: [PATCH 5/7] pmdomain: spacemit: Suppress driver bind interface
+
+Disable the unbind/bind interface for SpacemiT pmdomain driver, so
+the sysfs interface of
+ /sys/bus/auxiliary/drivers/spacemit_pm_domains/{bind,unbind}
+will not be exposed to user space. It will avoid a kernel oops when
+access pm_genpd_summary later if device detached.
+
+Signed-off-by: Yixun Lan <dlan@kernel.org>
+---
+ drivers/pmdomain/spacemit/spacemit-pm-domains.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/pmdomain/spacemit/spacemit-pm-domains.c b/drivers/pmdomain/spacemit/spacemit-pm-domains.c
+index 9d77d3f..8f3f902 100644
+--- a/drivers/pmdomain/spacemit/spacemit-pm-domains.c
++++ b/drivers/pmdomain/spacemit/spacemit-pm-domains.c
+@@ -415,6 +415,9 @@ static struct auxiliary_driver spacemit_pm_domain_driver = {
+ 	.probe          = spacemit_pm_domain_probe,
+ 	.remove         = spacemit_pm_domain_remove,
+ 	.id_table       = spacemit_pm_domain_ids,
++	.driver		= {
++		.suppress_bind_attrs = true,
++	}
+ };
+ module_auxiliary_driver(spacemit_pm_domain_driver);
+ 
+-- 
+2.98.0
+

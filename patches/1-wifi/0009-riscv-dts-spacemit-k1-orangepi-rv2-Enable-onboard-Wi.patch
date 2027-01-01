@@ -1,0 +1,121 @@
+From 67aea17989e4474bc5ec59cd4d219283aecaca30 Mon Sep 17 00:00:00 2001
+From: Minori Ikeda <ikeda@stradi-inc.com>
+Date: Thu, 31 Dec 2026 04:39:02 +0900
+Subject: [PATCH 9/9] riscv: dts: spacemit: k1-orangepi-rv2: Enable onboard
+ Wi-Fi
+
+The OrangePi RV2 has an AP6256 Wi-Fi/Bluetooth module whose Wi-Fi part is
+connected to the second SDHCI controller of the K1 SoC through SDIO.
+
+Describe the controller and its pins, add the fixed regulators that power
+the module (WL_REG_ON is wired to GPIO 67), and enable the controller.
+
+Signed-off-by: Minori Ikeda <ikeda@stradi-inc.com>
+---
+ .../boot/dts/spacemit/k1-orangepi-rv2.dts     | 35 +++++++++++++++++++
+ arch/riscv/boot/dts/spacemit/k1-pinctrl.dtsi  | 13 +++++++
+ arch/riscv/boot/dts/spacemit/k1.dtsi          | 13 +++++++
+ 3 files changed, 61 insertions(+)
+
+diff --git a/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts b/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts
+index f20b6b1..4f799fd 100644
+--- a/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts
++++ b/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts
+@@ -87,6 +87,26 @@ vcc5v0_usb30: regulator-vcc5v0-usb30 {
+ 		regulator-max-microvolt = <5000000>;
+ 		vin-supply = <&vcc_5v0>;
+ 	};
++
++	wifi_vcc3v3: regulator-wifi-vcc3v3 {
++		compatible = "regulator-fixed";
++		enable-active-high;
++		gpios = <&gpio K1_GPIO(67) GPIO_ACTIVE_HIGH>;
++		regulator-name = "wifi_vcc3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		startup-delay-us = <200000>;
++		off-on-delay-us = <50000>;
++	};
++
++	wifi_vio1v8: regulator-wifi-vio1v8 {
++		compatible = "regulator-fixed";
++		regulator-name = "wifi_vio1v8";
++		regulator-always-on;
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		vin-supply = <&buck3_1v8>;
++	};
+ };
+ 
+ &combo_phy {
+@@ -431,6 +451,21 @@ &sdhci0 {
+ 	status = "okay";
+ };
+ 
++&sdhci1 {
++	bus-width = <4>;
++	cap-sd-highspeed;
++	cap-sdio-irq;
++	keep-power-in-suspend;
++	no-mmc;
++	no-sd;
++	non-removable;
++	pinctrl-names = "default";
++	pinctrl-0 = <&mmc2_cfg>;
++	vmmc-supply = <&wifi_vcc3v3>;
++	vqmmc-supply = <&wifi_vio1v8>;
++	status = "okay";
++};
++
+ &uart0 {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&uart0_2_cfg>;
+diff --git a/arch/riscv/boot/dts/spacemit/k1-pinctrl.dtsi b/arch/riscv/boot/dts/spacemit/k1-pinctrl.dtsi
+index 8c57ca0..5942b72 100644
+--- a/arch/riscv/boot/dts/spacemit/k1-pinctrl.dtsi
++++ b/arch/riscv/boot/dts/spacemit/k1-pinctrl.dtsi
+@@ -646,4 +646,17 @@ mmc1-clk-pins {
+ 			power-source = <1800>;
+ 		};
+ 	};
++
++	mmc2_cfg: mmc2-cfg {
++		mmc2-pins {
++			pinmux = <K1_PADCONF(15, 1)>,	/* mmc2_d3 */
++				 <K1_PADCONF(16, 1)>,	/* mmc2_d2 */
++				 <K1_PADCONF(17, 1)>,	/* mmc2_d1 */
++				 <K1_PADCONF(18, 1)>,	/* mmc2_d0 */
++				 <K1_PADCONF(19, 1)>,	/* mmc2_cmd */
++				 <K1_PADCONF(20, 1)>;	/* mmc2_clk */
++			bias-pull-up = <1>;
++			drive-strength = <19>;
++		};
++	};
+ };
+diff --git a/arch/riscv/boot/dts/spacemit/k1.dtsi b/arch/riscv/boot/dts/spacemit/k1.dtsi
+index 22896e7..af9695f 100644
+--- a/arch/riscv/boot/dts/spacemit/k1.dtsi
++++ b/arch/riscv/boot/dts/spacemit/k1.dtsi
+@@ -1378,6 +1378,19 @@ sdhci0: mmc@d4280000 {
+ 				status = "disabled";
+ 			};
+ 
++			sdhci1: mmc@d4280800 {
++				compatible = "spacemit,k1-sdhci";
++				reg = <0x0 0xd4280800 0x0 0x200>;
++				clocks = <&syscon_apmu CLK_SDH_AXI>,
++					 <&syscon_apmu CLK_SDH1>;
++				clock-names = "core", "io";
++				resets = <&syscon_apmu RESET_SDH_AXI>,
++					 <&syscon_apmu RESET_SDH1>;
++				reset-names = "axi", "sdh";
++				interrupts = <100>;
++				status = "disabled";
++			};
++
+ 			emmc: mmc@d4281000 {
+ 				compatible = "spacemit,k1-sdhci";
+ 				reg = <0x0 0xd4281000 0x0 0x200>;
+-- 
+2.98.0
+

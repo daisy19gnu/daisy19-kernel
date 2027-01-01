@@ -1,0 +1,27 @@
+From: Minori Ikeda <ikeda@stradi-inc.com>
+Date: Fri, 1 Jan 2027 21:45:00 +0900
+Subject: [PATCH] riscv: dts: spacemit: k1-orangepi-rv2: Keep the CPU supply at 1.05V
+
+Both CPU clusters are supplied by buck1, but each has its own OPP table.
+A cluster that has not changed its frequency since boot has not requested
+a voltage either, so when the other one slows down the shared supply may
+drop to 0.95V while the first is still running at 1.6GHz.
+
+The board stopped responding just below the 80 degrees C trip point,
+where the first frequency change was expected. The voltage drop is the
+suspected cause, not a proven one.
+
+Fix the supply at 1.05V, the voltage needed for 1.6GHz.
+---
+--- a/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts	2027-01-01 21:39:14.786967379 +0900
++++ b/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts	2027-01-01 21:39:14.787184642 +0900
+@@ -257,7 +257,8 @@
+ 
+ 		regulators {
+ 			buck1_0v9: buck1 {
+-				regulator-min-microvolt = <500000>;
++				/* Shared by both CPU clusters, 1.6 GHz needs 1.05 V */
++				regulator-min-microvolt = <1050000>;
+ 				regulator-max-microvolt = <1050000>;
+ 				regulator-ramp-delay = <5000>;
+ 				regulator-always-on;

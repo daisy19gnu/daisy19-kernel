@@ -1,0 +1,187 @@
+From 3e621c83479e439d74826131ff67ff6009c6bf39 Mon Sep 17 00:00:00 2001
+From: Baihui Liang <liangbaihui@linux.spacemit.com>
+Date: Fri, 27 Nov 2026 11:39:51 +0800
+Subject: [PATCH 3/7] drm/imagination: re-check firmware idle state before
+ runtime suspend
+
+pvr_power_device_idle() rejects runtime suspend while the firmware
+hasn't reached ROGUE_FWIF_POW_IDLE. The PM core doesn't reschedule
+idle notification after rejection, so no further pm_runtime_put()
+arrives on an idle GPU and the device stays powered indefinitely.
+
+Move the idle check into pvr_power_device_suspend() and return -EBUSY
+after pm_runtime_mark_last_busy() so the PM core reschedules the
+autosuspend timer and retries until the firmware is idle.
+
+Factor the power-off sequence into a helper and call it from the
+removal path with runtime PM disabled, bypassing the idle check.
+Power off before destroying the job and free-list ID arrays, since
+the IRQ handler can still process firmware commands during shutdown
+and look up free-list IDs.
+
+Signed-off-by: Baihui Liang <liangbaihui@linux.spacemit.com>
+Tested-by: Gyeyoung Baek <gye976@gmail.com> # J722S
+Reviewed-by: Gyeyoung Baek <gye976@gmail.com>
+Reviewed-by: Troy Mitchell <troy.mitchell@linux.spacemit.com>
+---
+ drivers/gpu/drm/imagination/pvr_drv.c   |  9 +++-
+ drivers/gpu/drm/imagination/pvr_power.c | 72 +++++++++++++++++++------
+ drivers/gpu/drm/imagination/pvr_power.h |  2 +-
+ 3 files changed, 63 insertions(+), 20 deletions(-)
+
+diff --git a/drivers/gpu/drm/imagination/pvr_drv.c b/drivers/gpu/drm/imagination/pvr_drv.c
+index 5c965ef..bf70cd5 100644
+--- a/drivers/gpu/drm/imagination/pvr_drv.c
++++ b/drivers/gpu/drm/imagination/pvr_drv.c
+@@ -1469,19 +1469,24 @@ static void pvr_remove(struct platform_device *plat_dev)
+ 	struct drm_device *drm_dev = platform_get_drvdata(plat_dev);
+ 	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+ 
++	pm_runtime_disable(drm_dev->dev);
++
+ 	WARN_ON(!xa_empty(&pvr_dev->job_ids));
+ 	WARN_ON(!xa_empty(&pvr_dev->free_list_ids));
+ 
++	pvr_power_device_shutdown(pvr_dev);
++
+ 	xa_destroy(&pvr_dev->job_ids);
+ 	xa_destroy(&pvr_dev->free_list_ids);
+ 
+-	pm_runtime_suspend(drm_dev->dev);
+ 	pvr_device_fini(pvr_dev);
+ 	drm_dev_unplug(drm_dev);
+ 	pvr_watchdog_fini(pvr_dev);
+ 	pvr_queue_device_fini(pvr_dev);
+ 	pvr_context_device_fini(pvr_dev);
+ 	pvr_power_domains_fini(pvr_dev);
++
++	pm_runtime_enable(drm_dev->dev);
+ }
+ 
+ static const struct pvr_device_data pvr_device_data_manual = {
+@@ -1516,7 +1521,7 @@ static const struct of_device_id dt_match[] = {
+ MODULE_DEVICE_TABLE(of, dt_match);
+ 
+ static const struct dev_pm_ops pvr_pm_ops = {
+-	RUNTIME_PM_OPS(pvr_power_device_suspend, pvr_power_device_resume, pvr_power_device_idle)
++	RUNTIME_PM_OPS(pvr_power_device_suspend, pvr_power_device_resume, NULL)
+ };
+ 
+ static struct platform_driver pvr_driver = {
+diff --git a/drivers/gpu/drm/imagination/pvr_power.c b/drivers/gpu/drm/imagination/pvr_power.c
+index c7c1609..068f474 100644
+--- a/drivers/gpu/drm/imagination/pvr_power.c
++++ b/drivers/gpu/drm/imagination/pvr_power.c
+@@ -367,6 +367,50 @@ const struct pvr_power_sequence_ops pvr_power_sequence_ops_pwrseq = {
+ 	.power_off = pvr_power_off_sequence_pwrseq,
+ };
+ 
++static int
++pvr_power_device_off(struct pvr_device *pvr_dev)
++{
++	int err;
++
++	/* Caller must hold a drm_dev_enter() reference. */
++	if (READ_ONCE(pvr_dev->fw_dev.initialised)) {
++		err = pvr_power_fw_disable(pvr_dev, false, true);
++		if (err)
++			return err;
++	}
++
++	return pvr_dev->device_data->pwr_ops->power_off(pvr_dev);
++}
++
++/* Power the device off on driver removal, skipping the idle check done by
++ * pvr_power_device_suspend() as the device won't be resumed. Runtime PM must be
++ * disabled by the caller.
++ */
++void
++pvr_power_device_shutdown(struct pvr_device *pvr_dev)
++{
++	struct drm_device *drm_dev = from_pvr_device(pvr_dev);
++	struct device *dev = drm_dev->dev;
++	int idx;
++	int err;
++
++	if (pm_runtime_status_suspended(dev))
++		return;
++
++	if (!drm_dev_enter(drm_dev, &idx)) {
++		drm_err(drm_dev, "Device is unplugged, cannot power it off\n");
++		return;
++	}
++
++	err = pvr_power_device_off(pvr_dev);
++	drm_dev_exit(idx);
++	if (!err)
++		err = pm_runtime_set_suspended(dev);
++
++	if (err)
++		drm_err(drm_dev, "Failed to power the device off (%d)\n", err);
++}
++
+ int
+ pvr_power_device_suspend(struct device *dev)
+ {
+@@ -379,15 +423,19 @@ pvr_power_device_suspend(struct device *dev)
+ 	if (!drm_dev_enter(drm_dev, &idx))
+ 		return -EIO;
+ 
+-	if (READ_ONCE(pvr_dev->fw_dev.initialised)) {
+-		err = pvr_power_fw_disable(pvr_dev, false, true);
+-		if (err)
+-			goto err_drm_dev_exit;
+-	}
++	if (READ_ONCE(pvr_dev->fw_dev.initialised) && !pvr_power_is_idle(pvr_dev)) {
++		/*
++		 * The firmware has not drained the GPU yet. Refresh last_busy so
++		 * the PM core reschedules the autosuspend and retries this callback
++		 * until the firmware becomes idle.
++		 */
++		pm_runtime_mark_last_busy(dev);
++		drm_dev_exit(idx);
+ 
+-	err = pvr_dev->device_data->pwr_ops->power_off(pvr_dev);
++		return -EBUSY;
++	}
+ 
+-err_drm_dev_exit:
++	err = pvr_power_device_off(pvr_dev);
+ 	drm_dev_exit(idx);
+ 
+ 	return err;
+@@ -428,16 +476,6 @@ pvr_power_device_resume(struct device *dev)
+ 	return err;
+ }
+ 
+-int
+-pvr_power_device_idle(struct device *dev)
+-{
+-	struct platform_device *plat_dev = to_platform_device(dev);
+-	struct drm_device *drm_dev = platform_get_drvdata(plat_dev);
+-	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+-
+-	return pvr_power_is_idle(pvr_dev) ? 0 : -EBUSY;
+-}
+-
+ static int
+ pvr_power_clear_error(struct pvr_device *pvr_dev)
+ {
+diff --git a/drivers/gpu/drm/imagination/pvr_power.h b/drivers/gpu/drm/imagination/pvr_power.h
+index c34252b..dde765f 100644
+--- a/drivers/gpu/drm/imagination/pvr_power.h
++++ b/drivers/gpu/drm/imagination/pvr_power.h
+@@ -16,9 +16,9 @@ void pvr_device_lost(struct pvr_device *pvr_dev);
+ 
+ bool pvr_power_is_idle(struct pvr_device *pvr_dev);
+ 
++void pvr_power_device_shutdown(struct pvr_device *pvr_dev);
+ int pvr_power_device_suspend(struct device *dev);
+ int pvr_power_device_resume(struct device *dev);
+-int pvr_power_device_idle(struct device *dev);
+ 
+ int pvr_power_reset(struct pvr_device *pvr_dev, bool hard_reset);
+ 
+-- 
+2.98.0
+

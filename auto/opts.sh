@@ -1,0 +1,1 @@
+OPTS=(--target riscv64 --with cross --with baseonly --without debug --without debuginfo --without perf --without libperf --without tools --without ynl --without bpftool --without selftests --without doc --without headers --without cross_headers --without efiuki --without dtbloader --without kmap --without kabichk --without kabidwchk --without realtime --without automotive)

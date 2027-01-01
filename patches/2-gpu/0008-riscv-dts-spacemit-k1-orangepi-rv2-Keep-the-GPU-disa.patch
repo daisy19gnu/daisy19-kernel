@@ -1,0 +1,21 @@
+From: Minori Ikeda <ikeda@stradi-inc.com>
+Date: Sat, 2 Jan 2027 01:30:00 +0900
+Subject: [PATCH] riscv: dts: spacemit: k1-orangepi-rv2: Keep the GPU disabled
+
+The GPU node is enabled by default in k1.dtsi. It has not been tested on
+the Orange Pi RV2 yet, so keep it disabled on this board for now.
+---
+--- a/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts
++++ b/arch/riscv/boot/dts/spacemit/k1-orangepi-rv2.dts
+@@ -384,6 +384,11 @@
+ 	status = "okay";
+ };
+ 
++/* Not tested on this board yet */
++&gpu {
++	status = "disabled";
++};
++
+ &pdma {
+ 	status = "okay";
+ };

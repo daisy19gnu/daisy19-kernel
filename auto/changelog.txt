@@ -1,6 +1,8 @@
 - Carry the Fedora RISC-V Omni changes from kernel 7.3.5-300.0
-- Apply the posted mmc: sdhci-of-k1 series and enable the onboard Wi-Fi (Yixun Lan)
+- Apply the posted mmc: sdhci-of-k1 series (Long Wan, Yixun Lan)
+- Enable the onboard Wi-Fi
 - Apply the posted SpacemiT power domain and PowerVR GPU patches
+- Keep the GPU disabled on the Orange Pi RV2, it has not been tested there yet
 - Throttle the CPUs at 80 degrees C and keep their shared supply at 1.05 V
 - Keep BTF when building without the debuginfo packages
 - Disable vectorized user copies (RISCV_ISA_V_UCOPY_THRESHOLD=-1), reported to corrupt data on SpacemiT K1

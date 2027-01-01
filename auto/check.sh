@@ -15,6 +15,7 @@ Z=/thermal-zones
 for i in 0 1; do t "減速の設定 cluster$i" "[ \"\$(g $Z/cluster$i-thermal/trips/cluster$i-alert temperature)\" = 80000 ] && [ \"\$(g $Z/cluster$i-thermal polling-delay)\" = 1000 ] && g $Z/cluster$i-thermal/cooling-maps/map0 trip"; done
 dts=$(dtc -q -I dtb -O dts "$d" 2>/dev/null); t "CPU の電源 1.05V 固定" "grep -A12 'buck1 {' <<<\"\$dts\" | grep -q 'regulator-min-microvolt = <0x100590>'"
 t "Wi-Fi の端子が有効" "[ \"\$(fdtget '$d' \$(fdtget '$d' /__symbols__ sdhci1 2>/dev/null || echo /soc/storage-bus/mmc@d4280800) status)\" = okay ] || grep -A30 'mmc@d4280800 {' <<<\"\$dts\" | grep -q 'status = \"okay\"'"
+t "GPU が無効" "grep -A12 'gpu@cac00000 {' <<<\"\$dts\" | grep -q 'status = \"disabled\"'"
 n=0; for m in $(find "$W" -name '*.ko*'); do case $m in *.xz) xz -dq "$m"; m=${m%.xz};; *.zst) zstd -dq --rm "$m"; m=${m%.zst};; esac; n=$((n+1))
   h=$(readelf -SW "$m"); t "$(basename "$m") に BTF があり DWARF がない" "grep -q ' \.BTF ' <<<\"\$h\" && ! grep -q '\.debug_info' <<<\"\$h\""; done; t "確かめたモジュール $n 個" "[ $n -ge 3 ]"
 echo "--- 設定の違い (左: 基準、右: 今回)"; diff <(grep -E '^(# )?CONFIG_' "$REF" | sort) <(grep -E '^(# )?CONFIG_' "$c" | sort) | grep '^[<>]' | head -80
